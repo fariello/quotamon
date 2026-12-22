@@ -1,0 +1,73 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "quotamon"
+version = "0.1.0"
+description = "Multi-provider AI coding-agent quota monitor, longitudinal SQLite collector, 4-hour pooled OLS burnout forecaster, and offline HTML/JS explorer (Antigravity + Codex)."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+keywords = [
+    "quota",
+    "antigravity",
+    "agy",
+    "gemini",
+    "codex",
+    "openai",
+    "ai-agents",
+    "monitoring",
+    "cli",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: System :: Monitoring",
+    "Topic :: Utilities",
+]
+dependencies = [
+    "filelock>=3.12",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "mypy>=1.10",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+quotamon = "quotamon.cli:main"
+quotamon-collector = "quotamon.collector:main"
+codex-quota = "quotamon.cli:main_codex"
+agy-quota = "quotamon.cli:main_agy"
+gemini-quota = "quotamon.cli:main_agy"
+agy-quota-collector = "quotamon.collector:main"
+
+[tool.setuptools.packages.find]
+include = ["quotamon*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["core: fast core unit and behavioral tests"]
+
+[tool.mypy]
+python_version = "3.10"
+warn_unused_ignores = true
+warn_redundant_casts = true
+ignore_missing_imports = true
+
+[tool.ruff]
+target-version = "py39"
+line-length = 88

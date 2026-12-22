@@ -1,0 +1,10 @@
+[Unit]
+Description=quotamon background quota collector (Antigravity + Codex)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/quotamon-collector collect --quiet
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
