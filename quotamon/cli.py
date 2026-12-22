@@ -111,7 +111,7 @@ def check_db_health(
         base["reason"] = "missing"
         base["warning"] = (
             f"Quota collector DB is MISSING ({path}). "
-            "Check: systemctl --user status agy-quota-collector.timer agy-quota-collector.service"
+            "Check: systemctl --user status quotamon-collector.timer quotamon-collector.service"
         )
         return base
 
@@ -176,7 +176,7 @@ def check_db_health(
         base["last_error"] = sanitize_text(str(exc))
         base["warning"] = (
             f"Quota collector DB is UNREADABLE ({path}: {base['last_error']}). "
-            "Check: journalctl --user -u agy-quota-collector.service -n 20"
+            "Check: journalctl --user -u quotamon-collector.service -n 20"
         )
         return base
 
@@ -192,7 +192,7 @@ def check_db_health(
         err_part = f" Last error: {base['last_error']}." if base["last_error"] else ""
         base["warning"] = (
             f"Quota collector DB has 0 successful polls ({path}).{err_part} "
-            "Check: systemctl --user status agy-quota-collector.timer agy-quota-collector.service"
+            "Check: systemctl --user status quotamon-collector.timer quotamon-collector.service"
         )
         return base
 
@@ -238,8 +238,8 @@ def check_db_health(
         base["warning"] = (
             f"QUOTA COLLECTOR DB STALE: last successful update was {age_human} ago "
             f"(limit: {thresh_min}m; last ok: {base['last_ok_local']}).{err_part} "
-            "Check: systemctl --user status agy-quota-collector.timer && "
-            "journalctl --user -u agy-quota-collector.service -n 20"
+            "Check: systemctl --user status quotamon-collector.timer && "
+            "journalctl --user -u quotamon-collector.service -n 20"
         )
     return base
 
@@ -282,8 +282,8 @@ def format_db_stale_banner(
         )
         detail_lines.append(f"  Last collector error{err_when}: {health['last_error']}")
     detail_lines.append(
-        "  Run: systemctl --user status agy-quota-collector.timer && "
-        "journalctl --user -u agy-quota-collector.service -n 20"
+        "  Run: systemctl --user status quotamon-collector.timer && "
+        "journalctl --user -u quotamon-collector.service -n 20"
     )
 
     if not color_enabled:
