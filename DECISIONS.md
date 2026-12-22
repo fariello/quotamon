@@ -38,5 +38,15 @@ This file records settled repository-wide decisions for `quotamon`. Entries are 
 - **User rationale:** No reason was given.
 - **Context:** On 2026-12-22, `pyproject.toml` declared `quotamon` version `0.1.0` with `setuptools.build_meta` and MIT license, `CHANGELOG.md` did not exist, `quotamon/cli.py` (3,714 lines) and `quotamon/collector.py` (1,758 lines) duplicated `_ols_burn_rate_pct_per_hr`, `_pooled_ols_burn_rate_pct_per_hr`, `resolve_db_path`, and `fetch_live_credits`, and `quotamon/cli.py` and `quotamon/spa.py` (3,073 lines) duplicated `_open_db_readonly`.
 
+## D5: Set minimum supported Python version to 3.10 (drop EOL Python 3.9)
+
+- **Date:** 2026-12-22
+- **Status:** accepted
+- **Source:** user via `/aw-askme` (CI follow-up after first push)
+- **Decision:** Drop end-of-life Python 3.9 from `.github/workflows/tests.yml`, `pyproject.toml` (`requires-python = ">=3.10"`, classifiers, `[tool.ruff] target-version = "py310"`), and `CHANGELOG.md`, supporting Python 3.10 through 3.14 (refining the Python version range in D1).
+- **User rationale:** No reason was given.
+- **Context:** On 2026-12-22, GitHub Actions run `51190620300` passed `lint-typecheck-spa` and Python 3.10 through 3.14, while `test (3.9)` failed because `ubuntu-latest` (Ubuntu 26.04) no longer ships prebuilt Python 3.9 (EOL October 2025), and `[tool.mypy]` already targeted `python_version = "3.10"`.
+
+
 
 
