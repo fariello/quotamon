@@ -1,11 +1,13 @@
 [Unit]
-Description=Run quotamon quota collector every 15 minutes
+Description=Run quotamon quota collector every 15 minutes (24/7)
 
 [Timer]
-OnBootSec=2min
-OnUnitActiveSec=15min
-AccuracySec=30s
+OnCalendar=*:0/15:00
+RandomizedDelaySec=60s
+OnBootSec=30s
+AccuracySec=5s
 Persistent=true
+Unit=quotamon-collector.service
 
 [Install]
 WantedBy=timers.target
