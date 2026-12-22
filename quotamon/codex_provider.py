@@ -330,14 +330,24 @@ def latest_codex_snapshot(
             expired = r_ep is not None and float(r_ep) < ref
             if expired and (ref - b_ts) > max_inactive_monthly_age_secs:
                 continue
-        entry: dict[str, Any] = {
-            "remaining_fraction": float(b_data["remaining_fraction"]),
-            "reset_time": str(b_data.get("reset_time") or ""),
-            "updated_at": b_ts,
-        }
         r_ep = b_data.get("reset_epoch")
-        if r_ep is not None:
-            entry["reset_in_seconds"] = max(0, int(round(float(r_ep) - ref)))
+        if r_ep is not None and float(r_ep) <= ref:
+            # Passive log has not recorded a newer sample since the window reset -> 100% available.
+            entry: dict[str, Any] = {
+                "remaining_fraction": 1.0,
+                "reset_time": "",
+                "reset_in_seconds": 0,
+                "updated_at": b_ts,
+                "window_reset_elapsed": True,
+            }
+        else:
+            entry = {
+                "remaining_fraction": float(b_data["remaining_fraction"]),
+                "reset_time": str(b_data.get("reset_time") or ""),
+                "updated_at": b_ts,
+            }
+            if r_ep is not None:
+                entry["reset_in_seconds"] = max(0, int(round(float(r_ep) - ref)))
         quota[bid] = entry
 
     if not quota:

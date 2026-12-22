@@ -751,19 +751,29 @@ def load_quota_from_db(
             expired = reset_epoch is not None and float(reset_epoch) < ref
             if expired and (ref - b_ts) > 7 * 86_400.0:
                 continue
-        entry: dict[str, Any] = {
-            "remaining_fraction": float(rem_frac),
-            "reset_time": sanitize_text(reset_str or ""),
-            "updated_at": b_ts,
-        }
-        entry["reset_in_seconds"] = compute_reset_in_seconds(entry, ref)
+        is_codex = bid_clean.startswith("codex-") or str(src or "").startswith(
+            "codex-sessions"
+        )
+        if is_codex and reset_epoch is not None and float(reset_epoch) <= ref:
+            # Passive Codex session log has no events since the window reset -> 100% available.
+            entry: dict[str, Any] = {
+                "remaining_fraction": 1.0,
+                "reset_time": "",
+                "reset_in_seconds": 0,
+                "updated_at": b_ts,
+                "window_reset_elapsed": True,
+            }
+        else:
+            entry = {
+                "remaining_fraction": float(rem_frac),
+                "reset_time": sanitize_text(reset_str or ""),
+                "updated_at": b_ts,
+            }
+            entry["reset_in_seconds"] = compute_reset_in_seconds(entry, ref)
         quota[bid_clean] = entry
 
         if any_ts is None or b_ts > any_ts:
             any_ts = b_ts
-        is_codex = bid_clean.startswith("codex-") or str(src or "").startswith(
-            "codex-sessions"
-        )
         if is_codex:
             if plan_tier and not codex_plan_tier:
                 codex_plan_tier = sanitize_text(plan_tier)

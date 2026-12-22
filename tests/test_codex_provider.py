@@ -334,3 +334,31 @@ def test_cli_unified_and_codex_only_dashboard_json_bar_and_spa(
             check=False,
         )
         assert proc.returncode == 0, f"node --check failed:\n{proc.stderr}"
+
+
+def test_passive_codex_bucket_resets_to_100_when_reset_epoch_elapsed(
+    tmp_path: Path,
+) -> None:
+    now = 1_800_000_000.0
+    sessions = tmp_path / "sessions" / "2026" / "12" / "01"
+    _write_codex_rollout(
+        sessions / "rollout-2026-12-01T10-00-00.jsonl",
+        [
+            _make_rate_limit_event(
+                now - 10 * 86_400,
+                primary_used=45.0,
+                primary_mins=300,
+                primary_reset=now - 9 * 86_400,
+                secondary_used=30.0,
+                secondary_mins=10080,
+                secondary_reset=now - 3 * 86_400,
+            )
+        ],
+    )
+    snap = codex_provider.latest_codex_snapshot(tmp_path / "sessions", now_ts=now)
+    assert snap is not None
+    assert snap["quota"]["codex-5h"]["remaining_fraction"] == 1.0
+    assert snap["quota"]["codex-5h"]["reset_time"] == ""
+    assert snap["quota"]["codex-5h"]["window_reset_elapsed"] is True
+    assert snap["quota"]["codex-weekly"]["remaining_fraction"] == 1.0
+    assert snap["quota"]["codex-weekly"]["reset_time"] == ""
