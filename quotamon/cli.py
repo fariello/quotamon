@@ -184,7 +184,7 @@ def check_db_health(
             hb_map = {str(k): str(v) for k, v in hb_rows}
         finally:
             conn.close()
-    except Exception as exc:
+    except (sqlite3.Error, OSError, ValueError, TypeError) as exc:
         base["stale"] = True
         base["reason"] = "unreadable"
         base["last_error"] = sanitize_text(str(exc))
@@ -302,7 +302,7 @@ def format_db_stale_banner(
 
     if not color_enabled:
         border = "!" * 92
-        return "\n".join([border] + detail_lines + [border])
+        return "\n".join([border, *detail_lines, border])
 
     c_bg_red = "\033[1;97;41m"
     c_red_bold = "\033[1;38;5;196m"
@@ -315,7 +315,7 @@ def format_db_stale_banner(
         for idx, line in enumerate(detail_lines[1:])
     ]
     rule = f"{c_red_bold}{'!' * 92}{RESET}"
-    return "\n".join([rule, top] + body + [rule])
+    return "\n".join([rule, top, *body, rule])
 
 
 def emit_db_stale_stderr(health: dict[str, Any] | None) -> None:
@@ -732,7 +732,7 @@ def load_quota_from_db(
                 ).fetchone()
         finally:
             conn.close()
-    except Exception:
+    except (sqlite3.Error, OSError, ValueError, TypeError):
         return None, None
 
     if not b_rows:
@@ -834,7 +834,7 @@ def load_credits_history_from_db(
             ).fetchall()
         finally:
             conn.close()
-    except Exception:
+    except (sqlite3.Error, OSError, ValueError, TypeError):
         return []
     return [
         {
@@ -875,7 +875,7 @@ def load_history_from_db(
             ).fetchall()
         finally:
             conn.close()
-    except Exception:
+    except (sqlite3.Error, OSError, ValueError, TypeError):
         return [], {}
 
     by_poll: dict[int, dict[str, Any]] = {}
@@ -2986,13 +2986,17 @@ def render_dashboard(
 
     bot_line = f"{c_bdr}{c_bl}{c_h * left_w}{c_t_up}{c_h * mid_w}{c_t_up}{c_h * right_w}{c_br}{c_reset}"
 
-    box_lines = (
-        [top_line, u_hdr]
-        + upper_rows
-        + [div1, sub_line, div2, l_hdr]
-        + lower_rows
-        + [bot_line]
-    )
+    box_lines = [
+        top_line,
+        u_hdr,
+        *upper_rows,
+        div1,
+        sub_line,
+        div2,
+        l_hdr,
+        *lower_rows,
+        bot_line,
+    ]
     lines: list[str] = []
     stale_banner = format_db_stale_banner(db_health, color_enabled=color_enabled)
     if stale_banner:
@@ -3419,7 +3423,7 @@ def main(
                                 sample_ts,
                                 payload.get("quota"),
                                 persist=True,
-                                existing=combined_hist if combined_hist else None,
+                                existing=combined_hist or None,
                                 db_path=db_path,
                             )
 
@@ -3542,7 +3546,7 @@ def main(
                         sample_ts,
                         payload.get("quota"),
                         persist=False,
-                        existing=codex_hist_spa if codex_hist_spa else None,
+                        existing=codex_hist_spa or None,
                         db_path=db_path,
                     )
                 )
@@ -3632,7 +3636,7 @@ def main(
                 sample_ts,
                 payload.get("quota"),
                 persist=True,
-                existing=combined_hist if combined_hist else None,
+                existing=combined_hist or None,
                 db_path=db_path,
             )
 

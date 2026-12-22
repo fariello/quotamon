@@ -10,6 +10,7 @@ for longitudinal usage, burnout calibration, and forecast-error analysis.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import datetime
 import json
@@ -299,7 +300,7 @@ def parse_iso_epoch(ts_str: str | None) -> float | None:
         return datetime.datetime.fromisoformat(
             ts_str.strip().replace("Z", "+00:00")
         ).timestamp()
-    except Exception:
+    except (ValueError, TypeError, OverflowError):
         return None
 
 
@@ -338,19 +339,19 @@ def _parse_agy_json_output(raw_out: str) -> dict[str, Any] | None:
         return None
     try:
         obj = json.loads(raw_out)
-        if isinstance(obj, dict):
-            return obj
-    except Exception:
-        pass
+    except (json.JSONDecodeError, ValueError, TypeError):
+        obj = None
+    if isinstance(obj, dict):
+        return obj
     for line in reversed(raw_out.splitlines()):
         line = line.strip()
         if line.startswith("{") and line.endswith("}"):
             try:
                 obj = json.loads(line)
-                if isinstance(obj, dict):
-                    return obj
-            except Exception:
-                continue
+            except (json.JSONDecodeError, ValueError, TypeError):
+                obj = None
+            if isinstance(obj, dict):
+                return obj
     return None
 
 
@@ -377,10 +378,10 @@ def fetch_quota_via_agy_cli() -> tuple[
         )
     except subprocess.TimeoutExpired:
         return None, None, None, None, "agy usage timed out"
-    except Exception as exc:
+    except (OSError, subprocess.SubprocessError) as exc:
         return None, None, None, None, str(exc)
 
-    latency_ms = int(round((time.monotonic() - t0) * 1000.0))
+    latency_ms = round((time.monotonic() - t0) * 1000.0)
     raw_out = (proc.stdout or "").strip()
     parsed = _parse_agy_json_output(raw_out)
 
@@ -446,10 +447,10 @@ def fetch_live_credits() -> tuple[float | None, str, int | None, str | None]:
         )
     except subprocess.TimeoutExpired:
         return None, "error", None, "agy -p /credits timed out"
-    except Exception as exc:
+    except (OSError, subprocess.SubprocessError) as exc:
         return None, "error", None, str(exc)
 
-    latency_ms = int(round((time.monotonic() - t0) * 1000.0))
+    latency_ms = round((time.monotonic() - t0) * 1000.0)
     raw_out = (proc.stdout or "").strip()
     parsed = _parse_agy_json_output(raw_out)
     if not parsed or parsed.get("status") != "SUCCESS":
@@ -500,8 +501,8 @@ def read_plan_tier_readonly() -> str | None:
         tier = data.get("plan_tier")
         if isinstance(tier, str) and tier.strip():
             return tier.strip()
-    except Exception:
-        pass
+    except (OSError, json.JSONDecodeError, ValueError, TypeError, AttributeError):
+        return None
     return None
 
 
@@ -631,10 +632,8 @@ def sample_host_agent_context(proc_root: Path = Path("/proc")) -> dict[str, Any]
 def open_db(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     if os.name != "nt":
-        try:
+        with contextlib.suppress(OSError):
             os.chmod(db_path.parent, 0o700)
-        except OSError:
-            pass
     conn = sqlite3.connect(str(db_path), timeout=15.0)
     conn.execute("PRAGMA journal_mode = WAL;")
     conn.execute("PRAGMA synchronous = NORMAL;")
@@ -653,10 +652,8 @@ def open_db(db_path: Path) -> sqlite3.Connection:
     )
     conn.commit()
     if os.name != "nt":
-        try:
+        with contextlib.suppress(OSError):
             os.chmod(db_path, 0o600)
-        except OSError:
-            pass
     return conn
 
 
@@ -856,7 +853,7 @@ def record_poll(
                 reset_str = str(b.get("reset_time") or "")
                 reset_epoch = parse_iso_epoch(reset_str)
                 reset_in = (
-                    max(0, int(round(reset_epoch - ts_epoch)))
+                    max(0, round(reset_epoch - ts_epoch))
                     if reset_epoch is not None
                     else None
                 )
@@ -1578,8 +1575,9 @@ def cmd_export(args: argparse.Namespace) -> int:
                 writer.writerow(cols)
                 writer.writerows(rows)
             else:
-                for row in rows:
-                    out_fh.write(json.dumps(dict(zip(cols, row))) + "\n")
+                out_fh.writelines(
+                    json.dumps(dict(zip(cols, row))) + "\n" for row in rows
+                )
     else:
         if args.format == "csv":
             writer = csv.writer(sys.stdout)

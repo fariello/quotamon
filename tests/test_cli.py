@@ -253,7 +253,7 @@ def test_dashboard_lower_table_layout_connected_borders_and_idle_clock(
     t_up_positions = [i for i, ch in enumerate(bot) if ch == "┴"]
     assert t_down_positions == [40, 68]
     assert t_up_positions == [40, 68]
-    for row in [l_hdr] + box_lines[8:-1]:
+    for row in [l_hdr, *box_lines[8:-1]]:
         assert row[40] == "│"
         assert row[68] == "│"
 

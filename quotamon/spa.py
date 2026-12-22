@@ -354,12 +354,15 @@ def extract_spa_dataset_from_samples(
     all_samples = list(samples)
     cur_quota = payload.get("quota")
     cur_ts = float(payload.get("quota_updated_at") or ref)
-    if isinstance(cur_quota, dict) and cur_quota:
-        if (
+    if (
+        isinstance(cur_quota, dict)
+        and cur_quota
+        and (
             not all_samples
             or abs(cur_ts - float(all_samples[-1].get("ts", 0.0))) >= 2.0
-        ):
-            all_samples.append({"ts": cur_ts, "quota": cur_quota})
+        )
+    ):
+        all_samples.append({"ts": cur_ts, "quota": cur_quota})
     all_samples.sort(key=lambda s: float(s.get("ts", 0.0)))
 
     polls_col: dict[str, list[Any]] = {

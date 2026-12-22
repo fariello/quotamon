@@ -27,14 +27,15 @@ All percentages are normalized to ``remaining_fraction`` in ``[0.0, 1.0]``
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timezone
 import json
 import os
-from pathlib import Path
 import sqlite3
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
 
 CODEX_SOURCE = "codex-sessions"
 CODEX_BACKFILL_SOURCE = "codex-sessions:backfill"
@@ -90,7 +91,7 @@ def parse_iso_utc_epoch(ts_str: str | None) -> float | None:
     return dt.timestamp()
 
 
-def epoch_to_iso_utc(epoch: float | int | None) -> str:
+def epoch_to_iso_utc(epoch: float | None) -> str:
     """Format Unix epoch seconds as an ISO-8601 UTC string (YYYY-MM-DDTHH:MM:SSZ)."""
     if epoch is None:
         return ""
@@ -103,7 +104,7 @@ def epoch_to_iso_utc(epoch: float | int | None) -> str:
 
 
 def classify_codex_window(
-    window_minutes: int | float | None,
+    window_minutes: float | None,
 ) -> tuple[str, float] | None:
     """Map Codex ``window_minutes`` to ``(bucket_id, window_seconds)``."""
     if window_minutes is None:
@@ -347,7 +348,7 @@ def latest_codex_snapshot(
                 "updated_at": b_ts,
             }
             if r_ep is not None:
-                entry["reset_in_seconds"] = max(0, int(round(float(r_ep) - ref)))
+                entry["reset_in_seconds"] = max(0, round(float(r_ep) - ref))
         quota[bid] = entry
 
     if not quota:

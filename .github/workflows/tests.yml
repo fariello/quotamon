@@ -1,0 +1,101 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install package and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Run pytest
+        run: python -m pytest
+
+  lint-typecheck-spa:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install package and dev tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Run ruff
+        run: ruff check quotamon tests
+
+      - name: Run mypy
+        run: mypy quotamon
+
+      - name: Validate generated SPA JavaScript syntax
+        run: |
+          python - <<'PY'
+          import re
+          import subprocess
+          import tempfile
+          from pathlib import Path
+          from quotamon import collector, spa
+
+          with tempfile.TemporaryDirectory() as tmp:
+              db_path = Path(tmp) / "quota_history.db"
+              html_path = Path(tmp) / "explorer.html"
+              js_path = Path(tmp) / "explorer.js"
+              conn = collector.open_db(db_path)
+              try:
+                  collector.record_poll(
+                      conn,
+                      ts_epoch=1_764_260_000.0,
+                      ok=True,
+                      source="agy-cli",
+                      buckets={
+                          "gemini-5h": {
+                              "remaining_fraction": 0.85,
+                              "reset_time": "2025-11-27T21:00:00Z",
+                          }
+                      },
+                  )
+              finally:
+                  conn.close()
+              dataset = spa.extract_spa_dataset_from_db(db_path)
+              html_text = spa.render_spa_html(dataset)
+              html_path.write_text(html_text, encoding="utf-8")
+              scripts = re.findall(
+                  r"<script>(.*?)</script>", html_text, flags=re.DOTALL
+              )
+              assert scripts, "Expected inline <script> block in generated SPA HTML"
+              js_path.write_text("\n".join(scripts), encoding="utf-8")
+              subprocess.run(["node", "--check", str(js_path)], check=True)
+          PY

@@ -134,8 +134,8 @@ def test_spa_generation_from_db_via_both_clis_and_days_filter(
     assert html_text.startswith("<!DOCTYPE html>")
     assert "<title>My Quota Explorer</title>" in html_text
     # Zero external CDN scripts or stylesheets
-    assert not re.search(r'<script[^>]+src=["\']https?://', html_text, re.I)
-    assert not re.search(r'<link[^>]+href=["\']https?://', html_text, re.I)
+    assert not re.search(r'<script[^>]+src=["\']https?://', html_text, re.IGNORECASE)
+    assert not re.search(r'<link[^>]+href=["\']https?://', html_text, re.IGNORECASE)
     # Absolute temp directory path must not leak into HTML metadata
     assert str(tmp_path) not in html_text
 
