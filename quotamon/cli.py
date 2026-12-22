@@ -18,6 +18,16 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from quotamon.forecast import RECENT_BURN_WINDOW_SECS
+from quotamon.forecast import (
+    ols_burn_rate_pct_per_hr as _ols_burn_rate_pct_per_hr,
+)
+from quotamon.forecast import (
+    pooled_ols_burn_rate_pct_per_hr as _pooled_ols_burn_rate_pct_per_hr,
+)
+from quotamon.storage import open_db_readonly as _open_db_readonly
+from quotamon.storage import resolve_db_path
+
 # ANSI Color Codes
 RESET = "\033[0m"
 BOLD = "\033[1m"
@@ -43,7 +53,6 @@ DB_STALE_THRESHOLD_SECS = 18 * 60.0
 DB_HISTORY_AGE_SECS = 7 * 86_400
 MAX_HISTORY_AGE_SECS = 6 * 3600
 MAX_HISTORY_SAMPLES = 720
-RECENT_BURN_WINDOW_SECS = 4 * 3600.0
 FIVE_HOUR_SECS = 5 * 3600
 WEEKLY_SECS = 7 * 86_400
 
@@ -70,29 +79,6 @@ def _resolve_history_path() -> Path:
     if HISTORY_PATH != _INITIAL_HISTORY_PATH:
         return HISTORY_PATH
     return Path.home() / ".gemini" / "antigravity-cli" / "quota_history.json"
-
-
-def resolve_db_path(custom_db: str | Path | None = None) -> Path:
-    """Resolve the longitudinal collector SQLite database path."""
-    if custom_db:
-        return Path(custom_db).expanduser()
-    for env_name in ("QUOTAMON_DB", "AGY_QUOTA_DB"):
-        env_db = os.environ.get(env_name, "").strip()
-        if env_db:
-            return Path(env_db).expanduser()
-    primary = Path.home() / ".local" / "share" / "quotamon" / "quota_history.db"
-    if primary.is_file():
-        return primary
-    legacy = Path.home() / ".local" / "share" / "agy-quota" / "quota_history.db"
-    if legacy.is_file():
-        return legacy
-    return primary
-
-
-def _open_db_readonly(db_path: Path) -> sqlite3.Connection:
-    """Open the collector SQLite database strictly read-only."""
-    uri = f"{db_path.resolve().as_uri()}?mode=ro"
-    return sqlite3.connect(uri, uri=True, timeout=5.0)
 
 
 def check_db_health(
@@ -1643,56 +1629,6 @@ def _extract_bucket_segments(
         else:
             segments[-1].append(pt)
     return segments
-
-
-def _ols_burn_rate_pct_per_hr(
-    points: list[tuple[float, float, float | None]],
-) -> float | None:
-    """Compute ordinary least-squares burn rate (%/hr, >= 0) over (ts, pct) points."""
-    if len(points) < 2:
-        return None
-    span = points[-1][0] - points[0][0]
-    if span < 60.0:
-        return None
-    n = float(len(points))
-    mean_t = sum(p[0] for p in points) / n
-    mean_y = sum(p[1] for p in points) / n
-    denom = sum((p[0] - mean_t) ** 2 for p in points)
-    if denom <= 1e-9:
-        return None
-    slope_pct_per_sec = sum((p[0] - mean_t) * (p[1] - mean_y) for p in points) / denom
-    return max(0.0, -slope_pct_per_sec * 3600.0)
-
-
-def _pooled_ols_burn_rate_pct_per_hr(
-    segments: list[list[tuple[float, float, float | None]]],
-    cutoff_ts: float,
-) -> tuple[float | None, float]:
-    """Compute pooled fixed-effects OLS burn rate (%/hr, >= 0) across segments in [cutoff_ts, ...].
-
-    Each contiguous segment (between resets) is centered on its own mean (t, y) so a quota
-    reset within the window contributes zero discontinuity bias while all pre- and post-reset
-    samples in the window inform the slope.
-    """
-    num = 0.0
-    denom = 0.0
-    total_span = 0.0
-    for seg in segments:
-        pts = [p for p in seg if p[0] >= cutoff_ts]
-        if len(pts) < 2:
-            continue
-        span = pts[-1][0] - pts[0][0]
-        if span < 60.0:
-            continue
-        n = float(len(pts))
-        mean_t = sum(p[0] for p in pts) / n
-        mean_y = sum(p[1] for p in pts) / n
-        num += sum((p[0] - mean_t) * (p[1] - mean_y) for p in pts)
-        denom += sum((p[0] - mean_t) ** 2 for p in pts)
-        total_span += span
-    if denom <= 1e-9:
-        return None, 0.0
-    return max(0.0, -(num / denom) * 3600.0), total_span
 
 
 def _interp_pct_in_segment(

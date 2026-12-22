@@ -12,21 +12,16 @@ from __future__ import annotations
 import datetime
 import html as html_lib
 import json
-import sqlite3
 import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from quotamon import cli as gemini_quota
+from quotamon.storage import open_db_readonly as _open_db_readonly
 
 DEFAULT_SPA_FILENAME = "quotamon-explorer.html"
 DEFAULT_LOOKBACK_HOURS = 4.0
-
-
-def _open_db_readonly(db_path: Path) -> sqlite3.Connection:
-    uri = f"{db_path.resolve().as_uri()}?mode=ro"
-    return sqlite3.connect(uri, uri=True, timeout=5.0)
 
 
 def _safe_json_for_script(obj: Any) -> str:
