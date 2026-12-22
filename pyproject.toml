@@ -49,6 +49,7 @@ dev = [
 [project.scripts]
 quotamon = "quotamon.cli:main"
 quotamon-collector = "quotamon.collector:main"
+quotamon-setup = "quotamon.wizard:main"
 codex-quota = "quotamon.cli:main_codex"
 agy-quota = "quotamon.cli:main_agy"
 gemini-quota = "quotamon.cli:main_agy"

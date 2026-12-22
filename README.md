@@ -15,12 +15,33 @@ Multi-provider AI coding-agent quota monitor, longitudinal SQLite collector, 4-h
   - `agy-quota` / `gemini-quota` - Antigravity (Gemini, Claude/GPT, AI Credits)
   - `codex-quota` - OpenAI Codex (5-hour and weekly windows)
 - **Background Collector (`quotamon-collector`)**: Appends longitudinal quota samples, host agent activity, and AI credit snapshots into SQLite (`~/.local/share/quotamon/quota_history.db`, with automatic fallback to legacy `~/.local/share/agy-quota/quota_history.db`). Includes idle-skip throttling for `agy`, passive Codex ingestion, historical backfill (`backfill`), summary reports (`report`), and CSV/JSONL export (`export`).
+- **Guided Setup Wizard (`quotamon setup` / `./install.sh`)**: Interactive 5-step terminal walk-through with framed status bars, Powerline pill badges (with automatic plain/ASCII fallback honoring `NO_COLOR`), environment and provider discovery, legacy SQLite migration (with WAL checkpoint and compatibility symlink), 15-minute `systemd --user` or macOS `launchd` setup, historical backfill, and pre-write plan review (`--dry-run`, `--yes`, `--json`).
 - **Offline HTML/JS Explorer (`--html` / `quotamon-collector spa`)**: Generates a single self-contained HTML file with zero CDN or network dependencies. Includes interactive zoom/pan, provider and bucket filters, adjustable lookback window (0.5h to 24h), time-travel forecast replay, multi-window backtest scorecard, day-of-week/hour usage heatmaps, agent/model attribution, and filterable CSV/JSON export.
 
 ## Installation
 
+### Guided Install Wizard (Recommended)
+
+From a cloned checkout, run the bootstrap script (creates an isolated virtualenv, installs `~/.local/bin/` launchers, and launches the interactive setup wizard):
+
+```sh
+./install.sh
+```
+
+Or after installing with `pip`:
+
 ```sh
 pip install -e .
+quotamon setup
+```
+
+Useful wizard flags:
+
+```sh
+quotamon setup --dry-run          # Preview detected environment and setup plan without changes
+quotamon setup --yes              # Apply recommended defaults non-interactively
+quotamon setup --spa              # Also generate an initial offline HTML explorer
+quotamon setup --no-color --ascii # Monochrome ASCII output (also honors NO_COLOR)
 ```
 
 For development and tests:

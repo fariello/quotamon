@@ -8,7 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- Standalone `quotamon` Python package (MIT license, Python 3.10 through 3.14) with CLI entrypoints `quotamon`, `quotamon-collector`, `agy-quota`, `gemini-quota`, `codex-quota`, and `agy-quota-collector`.
+- Standalone `quotamon` Python package (MIT license, Python 3.10 through 3.14) with CLI entrypoints `quotamon`, `quotamon-collector`, `quotamon-setup`, `agy-quota`, `gemini-quota`, `codex-quota`, and `agy-quota-collector`.
+- Interactive 5-step walk-through setup wizard (`quotamon setup`, `quotamon install`, `quotamon init`, `quotamon-setup`, and `./install.sh`) built on a reusable framed terminal UI kit (`quotamon/ui.py` and `quotamon/wizard.py`) with rounded borders, Powerline pill badges, `NO_COLOR`/ASCII fallback, environment discovery, safe legacy SQLite WAL migration, `systemd --user` and macOS `launchd` scheduling, pre-write plan review, and `--dry-run` / `--yes` / `--json` modes.
 - Antigravity (`agy`) quota and AI Credits collection strictly through official `agy usage --output-format json` and `agy -p /credits --output-format json` CLI commands, with 15-minute idle-skip background polling.
 - Passive OpenAI Codex (`codex`) quota ingestion from local session rollout files (`~/.codex/sessions/**/rollout-*.jsonl`, honoring `$CODEX_HOME`) with zero extra API or network calls, classifying 5-hour, weekly, and monthly buckets by `window_minutes` and reporting 100% remaining when a passive window reset has elapsed.
 - Shared 4-hour pooled fixed-effects ordinary least squares (OLS) burn-rate forecaster (`quotamon/forecast.py`) used across the terminal dashboard and collector baseline forecasts.

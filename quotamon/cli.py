@@ -3085,6 +3085,7 @@ def build_parser(
             "Display AI coding-agent quota, credits, burn rate, and exhaustion forecasts "
             "for Antigravity (Gemini + Claude/GPT) and OpenAI Codex."
         ),
+        epilog="First-time setup wizard: quotamon setup (aliases: quotamon install, quotamon init)",
     )
     parser.add_argument(
         "--provider",
@@ -3254,8 +3255,13 @@ def main(
     prog: str = "quotamon",
 ) -> int:
     """Main CLI entrypoint."""
-    parser = build_parser(prog=prog, default_provider=default_provider)
     raw_argv = sys.argv[1:] if argv is None else list(argv)
+    if raw_argv and raw_argv[0] in ("setup", "install", "init"):
+        from quotamon import wizard
+
+        return wizard.main(raw_argv[1:])
+
+    parser = build_parser(prog=prog, default_provider=default_provider)
     args = parser.parse_args(_normalize_negative_option_args(raw_argv))
 
     color_enabled = supports_color(args.no_color, force_color_flag=args.color)
@@ -3553,7 +3559,7 @@ def main(
                     f"  - {db_path}\n"
                     "  - ~/.gemini/antigravity-cli/last_quota.json\n"
                     "  - ~/.codex/sessions/**/rollout-*.jsonl\n"
-                    "Run with --live (-r) to fetch live Antigravity quota via agy.",
+                    "Run 'quotamon setup' for the guided setup wizard, or pass --live (-r) to fetch live Antigravity quota via agy.",
                     file=sys.stderr,
                 )
             return 1
