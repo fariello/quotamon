@@ -136,10 +136,11 @@ def test_wizard_interactive_migrates_legacy_db_installs_systemd_and_launchers(
     # 1. Invalid storage choice "9" -> reprompt -> "1" (migrate legacy DB)
     # 2. Launchers? "y"
     # 3. Scheduler? "" (Enter -> default 1: systemd)
-    # 4. Backfill/collect? "1" (backfill + collect)
-    # 5. Generate SPA? "n"
-    # 6. Apply plan? "y"
-    inp = io.StringIO("9\n1\ny\n\n1\nn\ny\n")
+    # 4. Web SPA auto-publish? "1" (keep off)
+    # 5. Backfill/collect? "1" (backfill + collect)
+    # 6. One-off SPA? "n"
+    # 7. Apply plan? "y"
+    inp = io.StringIO("9\n1\ny\n\n1\n1\nn\ny\n")
     out = io.StringIO()
 
     rc = wizard.run_wizard(

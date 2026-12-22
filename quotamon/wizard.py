@@ -23,12 +23,13 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, TextIO
 
-from quotamon import codex_provider, collector, storage, ui
+from quotamon import codex_provider, collector, config, spa, storage, ui
 
 WIZARD_STEPS: tuple[str, ...] = (
     "Discover",
     "Storage",
     "Collector",
+    "Web SPA",
     "Sync",
     "Apply",
 )
@@ -75,6 +76,10 @@ class EnvironmentProbe:
     launchd_available: bool
     launchd_installed: bool
     crontab_available: bool
+    config_path: str = ""
+    config_exists: bool = False
+    configured_db_path: str | None = None
+    configured_spa_out: str | None = None
 
 
 @dataclass(frozen=True)
@@ -87,6 +92,7 @@ class WizardChoices:
     scheduler_action: str  # "systemd" | "launchd" | "cron_hint" | "skip"
     run_backfill: bool
     run_initial_collect: bool
+    spa_out_path: Path | None = None
     generate_spa_path: Path | None = None
 
 
@@ -260,6 +266,9 @@ def probe_environment(
     launchd_installed = launchd_plist.is_file()
     crontab_available = bool(shutil.which("crontab"))
 
+    cfg_path = config.default_config_path(home_dir=home if home_dir is not None else None)
+    cfg = config.load_config(cfg_path)
+
     return EnvironmentProbe(
         python_executable=sys.executable,
         python_version=(
@@ -290,6 +299,10 @@ def probe_environment(
         launchd_available=launchd_available,
         launchd_installed=launchd_installed,
         crontab_available=crontab_available,
+        config_path=str(cfg_path),
+        config_exists=cfg_path.is_file(),
+        configured_db_path=cfg.db_path,
+        configured_spa_out=cfg.spa_out,
     )
 
 
@@ -301,12 +314,17 @@ def default_choices_from_probe(
     no_backfill: bool = False,
     no_collect: bool = False,
     install_launchers: bool | None = None,
+    spa_out: str | Path | None = None,
+    disable_spa_out: bool = False,
     spa_path: Path | None = None,
 ) -> WizardChoices:
     """Derive safe recommended ``WizardChoices`` from an ``EnvironmentProbe``."""
     if custom_db:
         db_action = "custom"
         db_path = Path(custom_db).expanduser()
+    elif probe.configured_db_path:
+        db_action = "custom"
+        db_path = Path(probe.configured_db_path).expanduser()
     elif probe.legacy_db_exists and not probe.primary_db_exists:
         db_action = "migrate_legacy"
         db_path = Path(probe.primary_db_path)
@@ -330,6 +348,15 @@ def default_choices_from_probe(
     else:
         scheduler_action = "skip"
 
+    if disable_spa_out:
+        resolved_spa_out: Path | None = None
+    elif spa_out is not None and str(spa_out).strip():
+        resolved_spa_out = config.normalize_spa_out_path(spa_out)
+    elif probe.configured_spa_out:
+        resolved_spa_out = config.normalize_spa_out_path(probe.configured_spa_out)
+    else:
+        resolved_spa_out = None
+
     has_backfill_sources = probe.agy_history_exists or probe.codex_rollout_count > 0
     has_live_sources = bool(probe.agy_bin) or probe.codex_rollout_count > 0
 
@@ -340,6 +367,7 @@ def default_choices_from_probe(
         scheduler_action=scheduler_action,
         run_backfill=(not no_backfill) and has_backfill_sources,
         run_initial_collect=(not no_collect) and has_live_sources,
+        spa_out_path=resolved_spa_out,
         generate_spa_path=spa_path,
     )
 
@@ -413,7 +441,7 @@ def build_install_plan(
                 title="Install CLI launchers",
                 detail=(
                     f"Write managed entrypoints ({len(MANAGED_LAUNCHERS)} commands) into "
-                    f"{_display_path(probe.local_bin_dir, home)} using {probe.python_executable}"
+                    f"{_display_path(probe.local_bin_dir, home)} using {_display_path(probe.python_executable, home)}"
                 ),
                 target_path=probe.local_bin_dir,
             )
@@ -520,6 +548,52 @@ def build_install_plan(
                 title="Generate offline HTML explorer",
                 detail=f"Build zero-CDN Single-Page Application at {_display_path(choices.generate_spa_path, home)}",
                 target_path=str(choices.generate_spa_path),
+            )
+        )
+
+    desired_cfg_db = str(choices.db_path) if choices.db_action == "custom" else None
+    desired_cfg_spa = (
+        str(choices.spa_out_path) if choices.spa_out_path is not None else None
+    )
+    cfg_changed = (
+        desired_cfg_db != probe.configured_db_path
+        or desired_cfg_spa != probe.configured_spa_out
+    )
+    cfg_path = (
+        Path(probe.config_path)
+        if probe.config_path
+        else config.default_config_path(home_dir=home)
+    )
+    if cfg_changed:
+        spa_note = (
+            f"spa_out={_display_path(desired_cfg_spa, home)}"
+            if desired_cfg_spa
+            else "spa_out=disabled"
+        )
+        db_note = (
+            f", db_path={_display_path(desired_cfg_db, home)}"
+            if desired_cfg_db
+            else ""
+        )
+        actions.append(
+            PlanAction(
+                action_id="save_config",
+                title="Save persistent user configuration",
+                detail=f"Update {_display_path(cfg_path, home)} ({spa_note}{db_note})",
+                target_path=str(cfg_path),
+            )
+        )
+
+    if choices.spa_out_path is not None:
+        actions.append(
+            PlanAction(
+                action_id="publish_spa",
+                title="Publish static HTML explorer",
+                detail=(
+                    f"Atomically write {_display_path(choices.spa_out_path, home)} "
+                    "(mode 0644; refreshed on every 15-minute collect)"
+                ),
+                target_path=str(choices.spa_out_path),
             )
         )
 
@@ -828,6 +902,77 @@ def execute_install_plan(
             else:
                 res = ActionResult(action.action_id, action.title, "WARN", "warn", summary)
 
+        elif action.action_id == "save_config":
+            cfg_path = (
+                Path(probe.config_path)
+                if probe.config_path
+                else config.default_config_path(home_dir=home)
+            )
+            existing_cfg = config.load_config(cfg_path)
+            new_cfg = config.QuotamonConfig(
+                db_path=str(choices.db_path) if choices.db_action == "custom" else None,
+                spa_out=(
+                    str(choices.spa_out_path)
+                    if choices.spa_out_path is not None
+                    else None
+                ),
+                spa_days=existing_cfg.spa_days,
+                spa_title=existing_cfg.spa_title,
+                spa_mode=existing_cfg.spa_mode,
+            )
+            saved_path = config.save_config(new_cfg, cfg_path)
+            spa_msg = (
+                f"spa_out -> {_display_path(choices.spa_out_path, home)}"
+                if choices.spa_out_path is not None
+                else "spa_out disabled"
+            )
+            res = ActionResult(
+                action.action_id,
+                action.title,
+                "OK",
+                "ok",
+                f"Saved {_display_path(saved_path, home)} ({spa_msg}).",
+            )
+
+        elif action.action_id == "publish_spa":
+            assert choices.spa_out_path is not None
+            cfg_path = (
+                Path(probe.config_path)
+                if probe.config_path
+                else config.default_config_path(home_dir=home)
+            )
+            cfg = config.load_config(cfg_path)
+            file_mode = config.parse_octal_mode(cfg.spa_mode)
+            dir_mode = 0o755 if (file_mode & 0o044) else None
+            try:
+                info = spa.write_spa_from_db(
+                    choices.db_path,
+                    choices.spa_out_path,
+                    days=cfg.spa_days,
+                    title=cfg.spa_title or config.DEFAULT_SPA_TITLE,
+                    file_mode=file_mode,
+                    dir_mode=dir_mode,
+                )
+                size_kib = float(info["bytes"]) / 1024.0
+                res = ActionResult(
+                    action.action_id,
+                    action.title,
+                    "OK",
+                    "ok",
+                    (
+                        f"Published {_display_path(choices.spa_out_path, home)} "
+                        f"({size_kib:.1f} KiB, {info['ok_polls']} polls, mode {file_mode:04o})."
+                    ),
+                )
+            except (OSError, sqlite3.Error, ValueError) as exc:
+                res = ActionResult(
+                    action.action_id,
+                    action.title,
+                    "FAIL",
+                    "fail",
+                    f"Could not write {_display_path(choices.spa_out_path, home)}: {exc}",
+                )
+
         else:
             res = ActionResult(
                 action.action_id,
@@ -1084,6 +1229,23 @@ def render_environment_card(
     else:
         items.append(("SKIP", "muted", "No background scheduler detected; run quotamon-collector manually"))
 
+    if probe.configured_spa_out:
+        items.append(
+            (
+                "FOUND",
+                "found",
+                f"Static web auto-publish: {_display_path(probe.configured_spa_out, home)} (via config.json)",
+            )
+        )
+    else:
+        items.append(
+            (
+                "SKIP",
+                "muted",
+                "Static web auto-publish: off (can enable in Step 4 for Apache/nginx/Caddy)",
+            )
+        )
+
     return ui.render_card(
         theme,
         title="Environment Discovery",
@@ -1152,6 +1314,14 @@ def render_completion_card(
         ("SUMMARY", tone, f"{ok_count} succeeded, {warned} warning(s), {failed} failed."),
         ("DB", "meta", _display_path(choices.db_path, home)),
     ]
+    if choices.spa_out_path is not None:
+        summary_items.append(
+            (
+                "WEB SPA",
+                "ok",
+                f"{_display_path(choices.spa_out_path, home)} (auto-refreshed every 15m)",
+            )
+        )
     if not probe.local_bin_on_path and choices.install_launchers:
         summary_items.append(
             (
@@ -1195,6 +1365,8 @@ def run_wizard(
     no_backfill: bool = False,
     no_collect: bool = False,
     install_launchers: bool | None = None,
+    spa_out: str | Path | None = None,
+    disable_spa_out: bool = False,
     spa_path: Path | None = None,
     json_output: bool = False,
     out: TextIO | None = None,
@@ -1243,6 +1415,8 @@ def run_wizard(
         no_backfill=no_backfill,
         no_collect=no_collect,
         install_launchers=install_launchers,
+        spa_out=spa_out,
+        disable_spa_out=disable_spa_out,
         spa_path=spa_path,
     )
 
@@ -1283,7 +1457,7 @@ def run_wizard(
             _write_block(
                 ui.render_question_box(
                     theme,
-                    header="Step 2 of 5: Storage & Database Location",
+                    header="Step 2 of 6: Storage & Database Location",
                     subject="Choose where quotamon should store longitudinal SQLite quota history.",
                     evidence=storage_ev,
                     options=storage_opts,
@@ -1344,7 +1518,7 @@ def run_wizard(
             _write_block(
                 ui.render_question_box(
                     theme,
-                    header="Step 2 of 5: Storage & Database Location",
+                    header="Step 2 of 6: Storage & Database Location",
                     subject="Choose where quotamon should store longitudinal SQLite quota history.",
                     evidence=storage_ev,
                     options=storage_opts,
@@ -1423,7 +1597,7 @@ def run_wizard(
             _write_block(
                 ui.render_question_box(
                     theme,
-                    header="Step 3 of 5: Background 15-Minute Collector",
+                    header="Step 3 of 6: Background 15-Minute Collector",
                     subject="Configure automatic 15-minute background quota collection via systemd --user.",
                     evidence=sched_ev,
                     options=sched_opts,
@@ -1451,7 +1625,7 @@ def run_wizard(
             _write_block(
                 ui.render_question_box(
                     theme,
-                    header="Step 3 of 5: Background 15-Minute Collector",
+                    header="Step 3 of 6: Background 15-Minute Collector",
                     subject="Configure automatic 15-minute background quota collection via macOS launchd.",
                     evidence=["macOS launchctl detected on this host."],
                     options=sched_opts,
@@ -1479,7 +1653,7 @@ def run_wizard(
             _write_block(
                 ui.render_question_box(
                     theme,
-                    header="Step 3 of 5: Background 15-Minute Collector",
+                    header="Step 3 of 6: Background 15-Minute Collector",
                     subject="No systemd --user or macOS launchd session was detected.",
                     evidence=[f"Platform: {env.platform_name}."],
                     options=sched_opts,
@@ -1498,12 +1672,115 @@ def run_wizard(
                 return 130
             scheduler_action = "cron_hint" if sel == 1 else "skip"
 
-        # Step 4: Backfill, Initial Snapshot & Optional SPA
+        # Step 4: Static Web Explorer Auto-Publish (config.json)
         _write_block(
             ui.render_step_statusbar(
                 theme,
                 steps=WIZARD_STEPS,
                 current_index=3,
+                meta_items=_build_statusbar_meta(env, db_path),
+            )
+        )
+        chosen_spa_out = defaults.spa_out_path
+        if disable_spa_out:
+            chosen_spa_out = None
+        elif spa_out is None:
+            if env.configured_spa_out:
+                web_opts = [
+                    (
+                        f"Keep current static web publish path ({_display_path(env.configured_spa_out, home)})",
+                        "Continues atomically updating index.html (mode 0644) after every 15-minute collect.",
+                    ),
+                    (
+                        "Change static web publish path",
+                        "Enter a new directory or .html file path (directories resolve to <dir>/index.html).",
+                    ),
+                    (
+                        "Disable automatic static web publishing",
+                        "Removes spa_out from ~/.config/quotamon/config.json; manual quotamon --html still works.",
+                    ),
+                ]
+                web_ev = [
+                    f"Current config ({_display_path(env.config_path or config.default_config_path(home), home)}): spa_out = {_display_path(env.configured_spa_out, home)}."
+                ]
+                _write_block(
+                    ui.render_question_box(
+                        theme,
+                        header="Step 4 of 6: Static Web Explorer Auto-Publish",
+                        subject="Configure automatic static HTML explorer publishing for an existing web server (Apache, nginx, or Caddy).",
+                        evidence=web_ev,
+                        options=web_opts,
+                        recommended_index=1,
+                        recommendation_reason="Keeping your configured path refreshes the web dashboard automatically without touching systemd units.",
+                    )
+                )
+                sel = _prompt_option(
+                    theme=theme, out=out_stream, inp=in_stream, num_options=3, default_index=1
+                )
+                if sel is None:
+                    return 130
+                if sel == 1:
+                    chosen_spa_out = config.normalize_spa_out_path(env.configured_spa_out)
+                elif sel == 2:
+                    entered_spa = _prompt_text(
+                        theme=theme,
+                        out=out_stream,
+                        inp=in_stream,
+                        label="Static HTML publish path or directory",
+                        default=env.configured_spa_out,
+                    )
+                    if entered_spa is None:
+                        return 130
+                    chosen_spa_out = config.normalize_spa_out_path(entered_spa)
+                else:
+                    chosen_spa_out = None
+            else:
+                web_opts = [
+                    (
+                        "Skip automatic web publishing (keep off)",
+                        "Generate an offline HTML explorer on demand anytime via quotamon --html.",
+                    ),
+                    (
+                        "Enable automatic static HTML publishing on every 15-minute collect",
+                        "Saves spa_out in ~/.config/quotamon/config.json and atomically publishes index.html (mode 0644) for your web server.",
+                    ),
+                ]
+                _write_block(
+                    ui.render_question_box(
+                        theme,
+                        header="Step 4 of 6: Static Web Explorer Auto-Publish",
+                        subject="Optionally publish the self-contained HTML explorer into a static web directory (no separate server or port needed).",
+                        evidence=["Static web auto-publish is currently off in ~/.config/quotamon/config.json."],
+                        options=web_opts,
+                        recommended_index=1,
+                        recommendation_reason="Leave off for terminal-only setups, or enable if you already serve a static web directory such as /var/www/html/quotamon/.",
+                    )
+                )
+                sel = _prompt_option(
+                    theme=theme, out=out_stream, inp=in_stream, num_options=2, default_index=1
+                )
+                if sel is None:
+                    return 130
+                if sel == 2:
+                    entered_spa = _prompt_text(
+                        theme=theme,
+                        out=out_stream,
+                        inp=in_stream,
+                        label="Static HTML publish path or directory",
+                        default="/var/www/html/quotamon/index.html",
+                    )
+                    if entered_spa is None:
+                        return 130
+                    chosen_spa_out = config.normalize_spa_out_path(entered_spa)
+                else:
+                    chosen_spa_out = None
+
+        # Step 5: Backfill, Initial Snapshot & Optional One-Off SPA
+        _write_block(
+            ui.render_step_statusbar(
+                theme,
+                steps=WIZARD_STEPS,
+                current_index=4,
                 meta_items=_build_statusbar_meta(env, db_path),
             )
         )
@@ -1529,7 +1806,7 @@ def run_wizard(
         _write_block(
             ui.render_question_box(
                 theme,
-                header="Step 4 of 5: Historical Backfill & Initial Snapshot",
+                header="Step 5 of 6: Historical Backfill & Initial Snapshot",
                 subject="Populate your SQLite database so burn rates and charts are immediately useful.",
                 evidence=sync_ev,
                 options=sync_opts,
@@ -1550,12 +1827,16 @@ def run_wizard(
         run_initial_collect = sel in (1, 2)
 
         chosen_spa = spa_path
-        if chosen_spa is None and (run_backfill or run_initial_collect or env.primary_db_exists):
+        if (
+            chosen_spa is None
+            and chosen_spa_out is None
+            and (run_backfill or run_initial_collect or env.primary_db_exists)
+        ):
             want_spa = _prompt_yes_no(
                 theme=theme,
                 out=out_stream,
                 inp=in_stream,
-                label="Also generate an offline HTML explorer (quotamon-explorer.html)?",
+                label="Also generate a one-off offline HTML explorer (quotamon-explorer.html)?",
                 default=False,
             )
             if want_spa:
@@ -1576,16 +1857,17 @@ def run_wizard(
             scheduler_action=scheduler_action,
             run_backfill=run_backfill,
             run_initial_collect=run_initial_collect,
+            spa_out_path=chosen_spa_out,
             generate_spa_path=chosen_spa,
         )
 
-    # Step 5: Pre-Write Plan Review, Apply & Feedback
+    # Step 6: Pre-Write Plan Review, Apply & Feedback
     plan = build_install_plan(env, choices)
     _write_block(
         ui.render_step_statusbar(
             theme,
             steps=WIZARD_STEPS,
-            current_index=4,
+            current_index=5,
             meta_items=_build_statusbar_meta(env, choices.db_path),
         )
     )
@@ -1659,6 +1941,11 @@ def run_wizard(
                 "scheduler_action": choices.scheduler_action,
                 "run_backfill": choices.run_backfill,
                 "run_initial_collect": choices.run_initial_collect,
+                "spa_out_path": (
+                    str(choices.spa_out_path)
+                    if choices.spa_out_path is not None
+                    else None
+                ),
                 "generate_spa_path": (
                     str(choices.generate_spa_path)
                     if choices.generate_spa_path is not None
@@ -1729,12 +2016,26 @@ def build_parser(prog: str = "quotamon setup") -> argparse.ArgumentParser:
         help="Do not install launchers into ~/.local/bin",
     )
     parser.add_argument(
+        "--spa-out",
+        default=None,
+        metavar="PATH",
+        help=(
+            "Persist automatic static HTML explorer publishing to PATH in "
+            "~/.config/quotamon/config.json (directories resolve to <dir>/index.html)"
+        ),
+    )
+    parser.add_argument(
+        "--no-spa-out",
+        action="store_true",
+        help="Disable persistent static HTML explorer publishing in config.json",
+    )
+    parser.add_argument(
         "--spa",
         nargs="?",
         const="quotamon-explorer.html",
         default=None,
         metavar="PATH",
-        help="Also generate an offline HTML explorer at PATH",
+        help="Also generate a one-off offline HTML explorer at PATH",
     )
     parser.add_argument(
         "--json",
@@ -1784,6 +2085,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             no_backfill=args.no_backfill,
             no_collect=args.no_collect,
             install_launchers=args.install_launchers,
+            spa_out=args.spa_out,
+            disable_spa_out=args.no_spa_out,
             spa_path=spa_path,
             json_output=args.json,
             no_color=args.no_color,

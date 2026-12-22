@@ -245,13 +245,18 @@ def default_db_path() -> Path:
 
 
 def resolve_db_path(custom_db: str | Path | None = None) -> Path:
-    """Resolve the SQLite DB path from explicit arg, QUOTAMON_DB, AGY_QUOTA_DB, or default."""
+    """Resolve the SQLite DB path from explicit arg, env var, config.json, or default."""
     if custom_db:
         return Path(custom_db).expanduser()
     for env_name in ("QUOTAMON_DB", "AGY_QUOTA_DB"):
         env_db = os.environ.get(env_name, "").strip()
         if env_db:
             return Path(env_db).expanduser()
+    from quotamon.config import load_config
+
+    cfg_db = load_config().db_path
+    if cfg_db:
+        return Path(cfg_db).expanduser()
     return default_db_path()
 
 

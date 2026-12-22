@@ -765,6 +765,47 @@ def _inspect_poll_state(conn: sqlite3.Connection, ts_epoch: float) -> dict[str, 
     }
 
 
+def _maybe_publish_spa(
+    db_path: Path,
+    args: argparse.Namespace,
+    *,
+    data_changed: bool,
+    now_ts: float,
+) -> dict[str, Any] | None:
+    """Atomically publish the static HTML explorer when configured via CLI, env, or config.json."""
+    from quotamon import config as qconfig
+    from quotamon import spa as qspa
+
+    cli_spa_out = getattr(args, "spa_out", None)
+    disable_spa_out = bool(getattr(args, "no_spa_out", False))
+    spa_path, spa_days, spa_title, file_mode = qconfig.resolve_spa_publish_settings(
+        cli_spa_out=cli_spa_out,
+        disable_spa_out=disable_spa_out,
+    )
+    if spa_path is None:
+        return None
+    force_write = bool(cli_spa_out) or bool(getattr(args, "force", False))
+    if not data_changed and not force_write and spa_path.is_file():
+        return None
+    dir_mode = 0o755 if (file_mode & 0o044) else None
+    try:
+        return qspa.write_spa_from_db(
+            db_path,
+            spa_path,
+            days=spa_days,
+            title=spa_title,
+            now_ts=now_ts,
+            file_mode=file_mode,
+            dir_mode=dir_mode,
+        )
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        print(
+            f"quotamon-collector: warning: failed to publish SPA to {spa_path}: {exc}",
+            file=sys.stderr,
+        )
+        return None
+
+
 def cmd_collect(args: argparse.Namespace) -> int:
     from quotamon import codex_provider
 
@@ -809,6 +850,10 @@ def cmd_collect(args: argparse.Namespace) -> int:
         cr_err: str | None = None
         should_poll_credits = False
 
+        codex_only_exit = False
+        idle_skip_exit = False
+        since_last_ok_idle = 0.0
+
         conn = open_db(db_path)
         try:
             if not skip_codex:
@@ -821,97 +866,132 @@ def cmd_collect(args: argparse.Namespace) -> int:
 
             if skip_agy:
                 _write_heartbeat(conn, ts_epoch, "codex-only")
-                if not args.quiet:
-                    print(
-                        f"codex-only: imported {codex_stats['imported']} new sample(s) "
-                        f"({codex_stats['files_scanned']} session file(s) scanned)"
-                    )
-                return 0
-
-            state = _inspect_poll_state(conn, ts_epoch)
-            last_ok_epoch = state["last_ok_epoch"]
-            since_last_ok = (
-                (ts_epoch - last_ok_epoch) if last_ok_epoch is not None else None
-            )
-
-            should_poll_quota = (
-                force_poll
-                or force_credits
-                or last_ok_epoch is None
-                or active_now > 0
-                or state["prev_active"] > 0
-                or state["reset_crossed"]
-                or (
-                    since_last_ok is not None
-                    and since_last_ok >= IDLE_POLL_INTERVAL_SECS
+                codex_only_exit = True
+            else:
+                state = _inspect_poll_state(conn, ts_epoch)
+                last_ok_epoch = state["last_ok_epoch"]
+                since_last_ok = (
+                    (ts_epoch - last_ok_epoch) if last_ok_epoch is not None else None
                 )
-            )
-            if not should_poll_quota:
-                _write_heartbeat(conn, ts_epoch, "idle-skip")
-                if not args.quiet:
-                    age_m = int((since_last_ok or 0.0) // 60)
-                    cx_note = (
-                        f"; codex +{codex_stats['imported']}"
-                        if codex_stats["imported"] > 0
-                        else ""
+
+                should_poll_quota = (
+                    force_poll
+                    or force_credits
+                    or last_ok_epoch is None
+                    or active_now > 0
+                    or state["prev_active"] > 0
+                    or state["reset_crossed"]
+                    or (
+                        since_last_ok is not None
+                        and since_last_ok >= IDLE_POLL_INTERVAL_SECS
                     )
-                    print(
-                        f"idle-skip (no active agy/aw processes; last ok poll {age_m}m ago; "
-                        f"heartbeat updated; 0 agy calls{cx_note})"
-                    )
-                return 0
-
-            agy_polled = True
-            plan_tier = read_plan_tier_readonly()
-            buckets, raw_groups, source, latency_ms, err = fetch_live_quota()
-
-            cr_source: str | None = None
-            cr_latency_ms: int | None = None
-
-            low_bucket = bool(
-                buckets
-                and any(
-                    float(b.get("remaining_fraction", 1.0)) * 100.0
-                    <= CREDITS_LOW_BUCKET_PCT
-                    for b in buckets.values()
                 )
-            )
-            last_cr_epoch = state["last_credits_epoch"]
-            credits_due = (
-                last_cr_epoch is None
-                or (ts_epoch - last_cr_epoch) >= CREDITS_PERIODIC_INTERVAL_SECS
-            )
-            should_poll_credits = force_credits or (
-                buckets is not None and (low_bucket or credits_due)
-            )
-            if should_poll_credits:
-                rem_credits, cr_source, cr_latency_ms, cr_err = fetch_live_credits()
+                if not should_poll_quota:
+                    _write_heartbeat(conn, ts_epoch, "idle-skip")
+                    idle_skip_exit = True
+                    since_last_ok_idle = since_last_ok or 0.0
+                else:
+                    agy_polled = True
+                    plan_tier = read_plan_tier_readonly()
+                    buckets, raw_groups, source, latency_ms, err = fetch_live_quota()
 
-            ok = buckets is not None
-            poll_id = record_poll(
-                conn,
-                ts_epoch=ts_epoch,
-                ok=ok,
-                source=source,
-                buckets=buckets,
-                raw_groups=raw_groups,
-                latency_ms=latency_ms,
-                error_text=err,
-                plan_tier=plan_tier,
-                host_ctx=host_ctx,
-                remaining_credits=rem_credits,
-                credits_source=cr_source,
-                credits_latency_ms=cr_latency_ms,
-                credits_error=cr_err,
-            )
-            if ok:
-                _write_heartbeat(conn, ts_epoch, "poll")
+                    cr_source: str | None = None
+                    cr_latency_ms: int | None = None
+
+                    low_bucket = bool(
+                        buckets
+                        and any(
+                            float(b.get("remaining_fraction", 1.0)) * 100.0
+                            <= CREDITS_LOW_BUCKET_PCT
+                            for b in buckets.values()
+                        )
+                    )
+                    last_cr_epoch = state["last_credits_epoch"]
+                    credits_due = (
+                        last_cr_epoch is None
+                        or (ts_epoch - last_cr_epoch)
+                        >= CREDITS_PERIODIC_INTERVAL_SECS
+                    )
+                    should_poll_credits = force_credits or (
+                        buckets is not None and (low_bucket or credits_due)
+                    )
+                    if should_poll_credits:
+                        rem_credits, cr_source, cr_latency_ms, cr_err = (
+                            fetch_live_credits()
+                        )
+
+                    ok = buckets is not None
+                    poll_id = record_poll(
+                        conn,
+                        ts_epoch=ts_epoch,
+                        ok=ok,
+                        source=source,
+                        buckets=buckets,
+                        raw_groups=raw_groups,
+                        latency_ms=latency_ms,
+                        error_text=err,
+                        plan_tier=plan_tier,
+                        host_ctx=host_ctx,
+                        remaining_credits=rem_credits,
+                        credits_source=cr_source,
+                        credits_latency_ms=cr_latency_ms,
+                        credits_error=cr_err,
+                    )
+                    if ok:
+                        _write_heartbeat(conn, ts_epoch, "poll")
         finally:
             conn.close()
+
+        if codex_only_exit:
+            spa_info = _maybe_publish_spa(
+                db_path,
+                args,
+                data_changed=codex_stats["imported"] > 0,
+                now_ts=ts_epoch,
+            )
+            if not args.quiet:
+                spa_note = (
+                    f"; spa -> {spa_info['out_path']}" if spa_info is not None else ""
+                )
+                print(
+                    f"codex-only: imported {codex_stats['imported']} new sample(s) "
+                    f"({codex_stats['files_scanned']} session file(s) scanned{spa_note})"
+                )
+            return 0
+
+        if idle_skip_exit:
+            spa_info = _maybe_publish_spa(
+                db_path,
+                args,
+                data_changed=codex_stats["imported"] > 0,
+                now_ts=ts_epoch,
+            )
+            if not args.quiet:
+                age_m = int(since_last_ok_idle // 60)
+                cx_note = (
+                    f"; codex +{codex_stats['imported']}"
+                    if codex_stats["imported"] > 0
+                    else ""
+                )
+                spa_note = (
+                    f"; spa -> {spa_info['out_path']}" if spa_info is not None else ""
+                )
+                print(
+                    f"idle-skip (no active agy/aw processes; last ok poll {age_m}m ago; "
+                    f"heartbeat updated; 0 agy calls{cx_note}{spa_note})"
+                )
+            return 0
 
         if agy_polled and not ok:
             print(f"quotamon-collector: poll #{poll_id} failed: {err}", file=sys.stderr)
             return 1
+
+        spa_info = _maybe_publish_spa(
+            db_path,
+            args,
+            data_changed=True,
+            now_ts=ts_epoch,
+        )
 
         if not args.quiet and buckets:
             summary = ", ".join(
@@ -931,11 +1011,14 @@ def cmd_collect(args: argparse.Namespace) -> int:
                 if codex_stats["imported"] > 0
                 else ""
             )
+            spa_part = (
+                f", spa={spa_info['out_path']}" if spa_info is not None else ""
+            )
             print(
                 f"poll #{poll_id} ok ({source}, {latency_ms}ms, "
                 f"agents: agy={host_ctx['active_agy_headless']}h/{host_ctx['active_agy_interactive']}i "
                 f"oc={host_ctx['active_opencode']} codex={host_ctx['active_codex']} "
-                f"aw={host_ctx['active_aw_runner']}): {summary}{cr_part}{cx_part}"
+                f"aw={host_ctx['active_aw_runner']}): {summary}{cr_part}{cx_part}{spa_part}"
             )
         return 0
     finally:
@@ -1131,6 +1214,14 @@ def cmd_status(args: argparse.Namespace) -> int:
                 f"\nAI Credits: {float(cr_rem):,.0f} remaining "
                 f"(step: {burn_str}, {delta_str}, at {cr_ts})"
             )
+        from quotamon import config as qconfig
+
+        spa_pub, _spa_days, _spa_title, _spa_mode = (
+            qconfig.resolve_spa_publish_settings()
+        )
+        if spa_pub is not None:
+            exists_note = "present" if spa_pub.is_file() else "pending next collect"
+            print(f"SPA Auto-Publish: {spa_pub} ({exists_note})")
     finally:
         conn.close()
     return 0
@@ -1366,6 +1457,20 @@ def build_parser() -> argparse.ArgumentParser:
         "--codex-dir",
         default=None,
         help="Path to Codex sessions directory (default: ~/.codex/sessions or $CODEX_HOME/sessions).",
+    )
+    p_col.add_argument(
+        "--spa-out",
+        default=None,
+        metavar="PATH",
+        help=(
+            "Atomically publish the offline HTML explorer to PATH after collecting "
+            "(overrides QUOTAMON_SPA_OUT and ~/.config/quotamon/config.json)."
+        ),
+    )
+    p_col.add_argument(
+        "--no-spa-out",
+        action="store_true",
+        help="Disable automatic HTML explorer publishing for this collection run.",
     )
     p_col.set_defaults(func=cmd_collect)
 

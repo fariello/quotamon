@@ -15,7 +15,7 @@ Multi-provider AI coding-agent quota monitor, longitudinal SQLite collector, 4-h
   - `agy-quota` / `gemini-quota` - Antigravity (Gemini, Claude/GPT, AI Credits)
   - `codex-quota` - OpenAI Codex (5-hour and weekly windows)
 - **Background Collector (`quotamon-collector`)**: Appends longitudinal quota samples, host agent activity, and AI credit snapshots into SQLite (`~/.local/share/quotamon/quota_history.db`, with automatic fallback to legacy `~/.local/share/agy-quota/quota_history.db`). Includes idle-skip throttling for `agy`, passive Codex ingestion, historical backfill (`backfill`), summary reports (`report`), and CSV/JSONL export (`export`).
-- **Guided Setup Wizard (`quotamon setup` / `./install.sh`)**: Interactive 5-step terminal walk-through with framed status bars, Powerline pill badges (with automatic plain/ASCII fallback honoring `NO_COLOR`), environment and provider discovery, legacy SQLite migration (with WAL checkpoint and compatibility symlink), 15-minute `systemd --user` or macOS `launchd` setup, historical backfill, and pre-write plan review (`--dry-run`, `--yes`, `--json`).
+- **Guided Setup Wizard (`quotamon setup` / `./install.sh`)**: Interactive 6-step terminal walk-through with framed status bars, Powerline pill badges (with automatic plain/ASCII fallback honoring `NO_COLOR`), environment and provider discovery, legacy SQLite migration (with WAL checkpoint and compatibility symlink), 15-minute `systemd --user` or macOS `launchd` setup, persistent static web auto-publishing (`~/.config/quotamon/config.json`), historical backfill, and pre-write plan review (`--dry-run`, `--yes`, `--json`).
 - **Offline HTML/JS Explorer (`--html` / `quotamon-collector spa`)**: Generates a single self-contained HTML file with zero CDN or network dependencies. Includes interactive zoom/pan, provider and bucket filters, adjustable lookback window (0.5h to 24h), time-travel forecast replay, multi-window backtest scorecard, day-of-week/hour usage heatmaps, agent/model attribution, and filterable CSV/JSON export.
 
 ## Installation
@@ -38,10 +38,11 @@ quotamon setup
 Useful wizard flags:
 
 ```sh
-quotamon setup --dry-run          # Preview detected environment and setup plan without changes
-quotamon setup --yes              # Apply recommended defaults non-interactively
-quotamon setup --spa              # Also generate an initial offline HTML explorer
-quotamon setup --no-color --ascii # Monochrome ASCII output (also honors NO_COLOR)
+quotamon setup --dry-run                       # Preview detected environment and setup plan without changes
+quotamon setup --yes                           # Apply recommended defaults non-interactively
+quotamon setup --spa-out /var/www/html/quotamon/ # Persist static web auto-publish (refreshed every 15m)
+quotamon setup --no-spa-out                    # Disable persistent static web auto-publish
+quotamon setup --no-color --ascii              # Monochrome ASCII output (also honors NO_COLOR)
 ```
 
 For development and tests:
@@ -92,9 +93,11 @@ systemctl --user enable --now quotamon-collector.timer
 systemctl --user status quotamon-collector.timer
 ```
 
-## Environment Variables
+## Environment Variables & Configuration
 
+- `~/.config/quotamon/config.json` (or `$QUOTAMON_CONFIG` / `$XDG_CONFIG_HOME/quotamon/config.json`): Persistent user configuration managed by `quotamon setup` (supports `spa_out`, `spa_days`, `spa_title`, `spa_mode`, and `db_path`).
 - `QUOTAMON_DB` (or legacy `AGY_QUOTA_DB`): Override the SQLite database path (default: `~/.local/share/quotamon/quota_history.db`, falling back to `~/.local/share/agy-quota/quota_history.db` if present).
+- `QUOTAMON_SPA_OUT`: Override the static HTML explorer auto-publish path for `quotamon-collector collect` (directories resolve to `<dir>/index.html`).
 - `CODEX_HOME`: Override the Codex CLI home directory (sessions are read from `$CODEX_HOME/sessions`, default `~/.codex/sessions`).
 
 ## License

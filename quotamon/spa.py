@@ -9,9 +9,11 @@ searchable sample export.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import html as html_lib
 import json
+import os
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -541,14 +543,29 @@ def write_spa_from_db(
     days: float | None = None,
     title: str = "quotamon - Quota & Predictions Explorer",
     now_ts: float | None = None,
+    file_mode: int | None = None,
+    dir_mode: int | None = None,
 ) -> dict[str, Any]:
     """Extract dataset from SQLite DB and atomically write the interactive SPA HTML file."""
     dataset = extract_spa_dataset_from_db(db_path, days=days, now_ts=now_ts)
     html_text = render_spa_html(dataset, title=title)
+    parent_existed = out_path.parent.exists()
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = out_path.with_name(f".{out_path.name}.tmp")
-    tmp_path.write_text(html_text, encoding="utf-8")
-    tmp_path.replace(out_path)
+    if dir_mode is not None and not parent_existed and os.name != "nt":
+        with contextlib.suppress(OSError):
+            os.chmod(out_path.parent, dir_mode)
+    tmp_path = out_path.with_name(f".{out_path.name}.{os.getpid()}.tmp")
+    try:
+        tmp_path.write_text(html_text, encoding="utf-8")
+        if file_mode is not None and os.name != "nt":
+            with contextlib.suppress(OSError):
+                os.chmod(tmp_path, file_mode)
+        tmp_path.replace(out_path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            if tmp_path.exists():
+                tmp_path.unlink()
+        raise
     return {
         "out_path": str(out_path),
         "bytes": len(html_text.encode("utf-8")),
